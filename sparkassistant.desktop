@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=火花助手
+GenericName=Spark Assistant
+Comment=管理客户、任务和本机浏览器
+Exec=/usr/bin/sparkassistant
+Icon=sparkassistant
+Terminal=false
+Categories=Utility;Network;
+StartupNotify=true

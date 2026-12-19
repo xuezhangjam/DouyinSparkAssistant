@@ -1,0 +1,124 @@
+name: Publish desktop v1.4.0
+on:
+  push:
+    branches:
+      - 'release/desktop-v1.4.0'
+permissions:
+  contents: read
+concurrency:
+  group: desktop-release-v1.4.0
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [Chromium, SystemBrowser]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Build, launch the packaged GUI and check the browser
+        shell: powershell
+        run: |
+          if ('${{ matrix.edition }}' -eq 'Chromium') {
+            .\build_windows.ps1
+          } else {
+            .\build_windows.ps1 -UseSystemBrowser
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.edition }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test shared settings, GTK and the local server
+        env:
+          GSK_RENDERER: cairo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm cpio python3-venv python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m unittest discover -s tests -p 'test_client_settings.py' -v
+          .venv/bin/python -m unittest discover -s tests -p 'test_linux_storage.py' -v
+          dbus-run-session -- xvfb-run -a .venv/bin/python -m unittest discover -s tests -p 'test_gtk.py' -v
+      - name: Build and compare both Linux packages
+        run: |
+          bash build_packages.sh --desktop-only
+          dpkg-deb -x sparkassistant_1.4.0_amd64.deb deb
+          rpmkeys --checksig sparkassistant-1.4.0-1.noarch.rpm
+          mkdir rpm-tree
+          rpm2cpio sparkassistant-1.4.0-1.noarch.rpm | (cd rpm-tree && cpio -idmu --no-absolute-filenames)
+          diff -qr deb/usr rpm-tree/usr
+          test -x deb/usr/bin/sparkassistant
+          test -f deb/usr/share/sparkassistant/client_settings.py
+          test -f deb/usr/share/sparkassistant/web_ui/dist/index.html
+          test -z "$(find deb -name 'user_data*' -o -name clients.json -o -name settings.json -o -name '*.log')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: |
+            sparkassistant_1.4.0_amd64.deb
+            sparkassistant-1.4.0-1.noarch.rpm
+          if-no-files-found: error
+          retention-days: 2
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - name: Verify the exact files and publish the stable release once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v1.4.0
+          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Existing release or tag. Refusing to replace it."
+            exit 1
+          fi
+          cd dist
+          packages=(SparkAssistant-1.4.0-Windows-x64{,-SystemBrowser}.zip sparkassistant_1.4.0_amd64.deb sparkassistant-1.4.0-1.noarch.rpm)
+          for archive in SparkAssistant-1.4.0-Windows-x64{,-SystemBrowser}.zip; do
+            tr -d '\r' < "$archive.sha256" | sha256sum -c -
+            unzip -tq "$archive"
+            unzip -Z1 "$archive" > contents.txt
+            grep -qx 'SparkAssistant-Windows-x64/SparkAssistant.exe' contents.txt
+            grep -qx 'SparkAssistant-Windows-x64/SparkWorker.exe' contents.txt
+            if grep -Ei '/(user_data[^/]*|clients\.json|settings\.json|Cookies|Login Data|Local State|[^/]*\.cmd)(/|$)' contents.txt; then exit 1; fi
+          done
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$tag" "${packages[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --latest --title '火花助手 v1.4.0 · Windows 与 Linux' --notes-file ../RELEASE_NOTES.md

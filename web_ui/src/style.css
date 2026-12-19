@@ -1,0 +1,20 @@
+body {
+  margin: 0;
+  font-family: system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+
+.dashboard {
+  max-width: 1360px;
+  margin: 0 auto;
+}
+
+.logs {
+  min-height: 150px;
+  max-height: 36vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: #181923;
+  color: #ecedf3;
+  font: 14px/1.65 ui-monospace, monospace;
+}
