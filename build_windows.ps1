@@ -5,7 +5,11 @@ Set-Location -LiteralPath $PSScriptRoot
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
     & $Program @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "$Program failed with exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) {
+        $failure = "$Program $($Arguments -join ' ') failed with exit code $LASTEXITCODE"
+        if ($env:GITHUB_ACTIONS) { Write-Host "::error::$failure" }
+        throw $failure
+    }
 }
 
 $python = Join-Path $PSScriptRoot '.venv-win\Scripts\python.exe'
@@ -23,7 +27,8 @@ if ($UseSystemBrowser) {
     $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $PSScriptRoot '.windows-browsers'
     Invoke-Checked $python @('-m', 'playwright', 'install', 'chromium')
 }
-Invoke-Checked $python @('-m', 'unittest', 'discover', '-s', 'tests', '-v')
+# Redirected output on a non-Chinese Windows runner can default to CP1252.
+Invoke-Checked $python @('-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'tests', '-v')
 $oldPath = $env:PATH
 try {
     # Do not collect unrelated ICU/runtime DLLs from tools injected into PATH.

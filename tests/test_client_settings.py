@@ -1,4 +1,6 @@
 import asyncio
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -42,8 +44,10 @@ class ClientSettingsTests(unittest.TestCase):
                               "two": {**self.client, "status": "inactive"}})
             with patch.object(runner, "CONFIG_FILE", path), patch.object(runner, "init_progress") as progress, \
                     patch.object(runner, "async_playwright") as playwright:
-                for cid in ("one", "two"):
-                    asyncio.run(runner.main(cid))
+                with redirect_stdout(StringIO()) as output:
+                    for cid in ("one", "two"):
+                        asyncio.run(runner.main(cid))
+                self.assertEqual(output.getvalue().count("跳过"), 2)
                 progress.assert_not_called()
                 playwright.assert_not_called()
 
@@ -55,7 +59,9 @@ class ClientSettingsTests(unittest.TestCase):
                               "three": set_friend_enabled(self.client, "小林", False)})
             with patch.object(scheduler, "CONFIG_FILE", path), patch.object(scheduler.time, "sleep"), \
                     patch.object(scheduler.subprocess, "run") as run:
-                scheduler.main()
+                with redirect_stdout(StringIO()) as output:
+                    scheduler.main()
+                self.assertIn("three", output.getvalue())
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[0][-1], "three")
                 self.assertEqual(run.call_args.kwargs["env"]["BATCH_TOTAL"], "1")
